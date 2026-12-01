@@ -67,7 +67,11 @@ extern void IOHIDEventAppendEvent(IOHIDEventRef, IOHIDEventRef, IOOptionBits);
 extern void IOHIDEventSetIntegerValue(IOHIDEventRef, uint32_t field, CFIndex value);
 // Models 2: kIOHIDEventTypeHingeAngle (44): fields 1 AngleDegrees, 2 MechanicalAngleDegrees, 3 velocity (deg/s),
 // 4 state (0 unknown, 1 closed, 2 open)
-extern IOHIDEventRef IOHIDEventCreateHingeAngleEvent(CFAllocatorRef, uint64_t ts, IOOptionBits, double angle, double mechanical, double velocity);
+// iOS 26: IOKit has no hinge event there (new in 27, with the folding iPhone). As an import it kept dyld from loading
+// this bundle at all: its principal class was nil, backboardd said "Failed to initialize HID services: Bundle ...
+// does not conform to the current protocol", no input socket appeared and the screen stayed black after the
+// first-boot progress bar. Looked up by name instead: absent, only the hinge has no event.
+typedef IOHIDEventRef (*HingeAngleEventFn)(CFAllocatorRef, uint64_t ts, IOOptionBits, double angle, double mechanical, double velocity);
 #define kIOHIDEventTypeHingeAngle 44
 #define kFieldHingeState ((44 << 16) | 4)
 // CoreMotion's CLAngleNotifier drops a hinge event whose phase is 0 ("copied event is invalid")
@@ -309,7 +313,11 @@ static void post_device_state(double deg) {
 	slog("hinge: device state B=%ld posted", hs);
 }
 static IOHIDEventRef hinge_event(void) {
-	IOHIDEventRef e = IOHIDEventCreateHingeAngleEvent(kCFAllocatorDefault, mach_absolute_time(), 0, hinge_deg, hinge_deg, hinge_vel);
+	static HingeAngleEventFn create;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ create = (HingeAngleEventFn)dlsym(RTLD_DEFAULT, "IOHIDEventCreateHingeAngleEvent"); });
+	if (!create) return NULL;  // iOS 26 (dispatch_event drops it)
+	IOHIDEventRef e = create(kCFAllocatorDefault, mach_absolute_time(), 0, hinge_deg, hinge_deg, hinge_vel);
 	if (e) {
 		IOHIDEventSetIntegerValue(e, kFieldHingeState, hinge_deg <= 5 ? 1 : 2);
 		IOHIDEventSetPhase(e, hinge_phase);
@@ -1343,12 +1351,14 @@ static void* listen_thread(void* arg) {
 	// displayUUID must match SFBDisplayGetDisplayUID ("x86Sim-main-display"): BKIOHIDService
 	// _setUpInitialProperties copies the HID property "displayUUID" into its ivar; without it,
 	// BKDisplayConvertCAScreenLocationToContext gets a null UUID and drops every touch.
+	// iOS 26: backboardd there takes a digitizer's events only when (displayUUID != nil) != [service isBuiltIn]
+	// (26.4 23E244, before -_handleDirectTouchEvent:service:): the built-in touch screen is the one that names no
+	// display. With the UUID every touch was logged "ignoring digitizer event for display x86Sim-main-display from
+	// unsupported service" and none reached an application; buttons were not affected.
+	NSMutableDictionary* touch_props = [NSMutableDictionary dictionaryWithDictionary:@{ @"DisplayIntegrated": @YES, @"SupportsInk": @NO }];
+	if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27) touch_props[@"displayUUID"] = @"x86Sim-main-display";
 	touch_svc = (VService){ "touchscreen", 0x7863000000000001ull,
-		make_props(@"com.apple.SimulatorHID.ScreenTouchService.x86Sim-main-display", 0x0d, 0x04, @{
-			@"DisplayIntegrated": @YES,
-			@"SupportsInk": @NO,
-			@"displayUUID": @"x86Sim-main-display",
-		}) };
+		make_props(@"com.apple.SimulatorHID.ScreenTouchService.x86Sim-main-display", 0x0d, 0x04, touch_props) };
 	const char* model = getenv("SIMULATOR_MODEL_IDENTIFIER");
 	platform = !model ? P_IOS : !strncmp(model, "AppleTV", 7) ? P_TV : !strncmp(model, "Watch", 5) ? P_WATCH
 		: !strncmp(model, "RealityDevice", 13) ? P_XR : P_IOS;
