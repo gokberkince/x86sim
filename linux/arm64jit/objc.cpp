@@ -122,7 +122,12 @@ void native_objc_prepare(const std::string &cache_path) {
 
     u64 text_lo = 0, text_hi = 0;
     std::vector<u64> addrs;
-    auto names = cache_exports(cache_path, "/usr/lib/objc/libobjcMsgSend.dylib", &addrs, &text_lo, &text_hi);
+    // iOS 26: objc4 951 has objc_msgSend in libobjc.A.dylib itself (27.x moved it to libobjcMsgSend.dylib). Its
+    // cache lookup is the same code (41 of the 48 instructions of _objc_msgSend are the same words in 26.4 and 27.0:
+    // the bucket load uses the two scratch registers the other way round, and the miss and tagged-class targets
+    // differ), so the inline probe serves both.
+    auto names = cache_exports(cache_path, "/usr/lib/objc/libobjcMsgSend.dylib", &addrs, &text_lo, &text_hi, false);
+    if (names.empty()) names = cache_exports(cache_path, "/usr/lib/libobjc.A.dylib", &addrs, &text_lo, &text_hi);
     // Platforms 1: __objc_msgSend_uncached is not exported (27.x), so it was always the iOS 27 constant: on tvOS
     // (_objc_msgSend at 0x18009b800) every cache miss jumped into FindMyCrypto and libSystem's initializer crashed.
     // It is _objc_msgSend's own cache-miss target (the "b" at +0x68: +0x2e0), the same code on iOS, tvOS and watchOS.
@@ -132,7 +137,12 @@ void native_objc_prepare(const std::string &cache_path) {
         if (names[i] == "_objc_msgSend") g_msgsend = addrs[i];
         else if (names[i] == "__objc_msgSend_uncached") g_uncached = addrs[i];
     }
-    if (!g_uncached && g_msgsend) g_uncached = g_msgsend + (kDefaultUncached - kDefaultMsgSend);
+    // iOS 26: the distance is 0x2c0 there (0x2e0 in 27.x); the branch at +0x68 says which, in every build.
+    if (!g_uncached && g_msgsend) {
+        const uint32_t b = cache_word(cache_path, g_msgsend + 0x68);
+        if ((b & 0xFC000000u) == 0x14000000u) g_uncached = g_msgsend + 0x68 + (u64)((int64_t)((int32_t)(b << 6) >> 6) * 4);
+        else g_uncached = g_msgsend + (kDefaultUncached - kDefaultMsgSend);
+    }
     if (!g_msgsend || !g_uncached) {
         logf("native objc: msgSend exports missing (msgsend %#lx uncached %#lx)",
              (unsigned long)g_msgsend, (unsigned long)g_uncached);
@@ -217,14 +227,27 @@ constexpr u64 kCollectingInCritical = 0x1c005ae50ull;  // __ZL23_collecting_in_c
 // (0x18006ee50). The 27.0 constant alone missed tvOS, where the cache flush then spun in thread_get_state with the
 // runtime lock held: migrationpluginwrapper deadlocked, datamigrator killed it every 30 s and backboardd waited on the
 // data migration for good (no home screen).
+// iOS 26: objc4 951 (26.4 23E244, libobjc +0x5268) saves x24, x23 where 27.x saves x28, x27 at [sp, #0x130]
+// (a9135ff8 for a9136ffc); the other five instructions are the same. So when those six are nowhere (27.x: one place,
+// found as before), the search runs again without the register pair of that store, and again takes one hit only.
+// Unpatched, the process logged "prologue mismatch" and libobjc freed method caches under threads still reading them.
 static u64 find_collecting_in_critical() {
     static const uint32_t sig[] = {0xd105c3ffu, 0xa9136ffcu, 0xa91457f6u, 0xa9154ff4u, 0xa9167bfdu, 0x910583fdu};
-    u64 hit = 0;
-    int n = 0;
-    if (g_objc_text_lo && g_objc_text_hi > g_objc_text_lo)
-        for (u64 a = g_objc_text_lo; a + sizeof sig <= g_objc_text_hi; a += 4)
-            if (!memcmp((const void *)a, sig, sizeof sig)) { hit = a; n++; }
-    return n == 1 ? hit : kCollectingInCritical;
+    constexpr size_t kN = sizeof sig / sizeof sig[0];
+    if (!g_objc_text_lo || g_objc_text_hi <= g_objc_text_lo) return kCollectingInCritical;
+    for (const uint32_t pair : {~0u, 0xffff83e0u}) {  // the mask of the second instruction
+        u64 hit = 0;
+        int n = 0;
+        for (u64 a = g_objc_text_lo; a + sizeof sig <= g_objc_text_hi; a += 4) {
+            const uint32_t *w = (const uint32_t *)a;
+            size_t i = 0;
+            while (i < kN && !((w[i] ^ sig[i]) & (i == 1 ? pair : ~0u))) i++;
+            if (i == kN) { hit = a; n++; }
+        }
+        if (n == 1) return hit;
+        if (n > 1) break;
+    }
+    return kCollectingInCritical;
 }
 void objc_cache_gc_guard(GuestThread &t) {
     if (const char *e = getenv("X86SIM_A64_OBJC_CACHE_GC"); e && atoi(e) == 1) return;
