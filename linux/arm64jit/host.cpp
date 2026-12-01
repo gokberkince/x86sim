@@ -201,7 +201,8 @@ static thread_local int tl_open_fd = -1;
 static std::string g_sim_root;
 static std::unordered_set<std::string> g_cached_paths;
 static void load_cached_paths(const std::string &cache, const std::string &root) {
-    if (const char *e = getenv("X86SIM_A64_DYLD_HIDE_CACHED"); e && atoi(e) == 0) return;
+    const char *off = getenv("X86SIM_A64_DYLD_HIDE_CACHED");
+    const bool hide = !(off && atoi(off) == 0);
     int fd = d_open(cache.c_str(), O_RDONLY);
     if (fd < 0) return;
     uint8_t h[0x200];
@@ -209,7 +210,45 @@ static void load_cached_paths(const std::string &cache, const std::string &root)
         uint32_t io, ic;  // dyld_cache_header.imagesOffset / imagesCount (0x1c0 / 0x1c4)
         memcpy(&io, h + 0x1c0, 4);
         memcpy(&ic, h + 0x1c4, 4);
-        if (io && ic && ic < 20000) {
+        // iOS 26: the 26.x runtimes ship no dyld cache. The one CoreSimulator builds on a Mac expects its dylibs on
+        // disk (dyld_cache_header.dylibsExpectedOnDisk) and knows each by its file's inode and mtime: dyld_sim takes
+        // the cache's copy of a dylib only when its stat of the file under the runtime root gives that identity
+        // (Loader.cpp, "rdar://76406035 (load simulator dylibs from cache)"), and tells by it that a symlink leads to
+        // a dylib it has loaded (/usr/lib/libnetwork.dylib, which trustd opens). So nothing is hidden for such a
+        // cache; stamp-dyld-cache.py (run by boot-a64.sh) has written this runtime's identities into it. Hidden,
+        // dyld_sim went on to the dylib's path outside the root and found Darling's x86_64 library there.
+        uint32_t bits;  // at 0xdc: formatVersion:8, dylibsExpectedOnDisk:1, simulator:1, locallyBuiltCache:1, ...
+        memcpy(&bits, h + 0xdc, 4);
+        if (bits & 0x100) {
+            // A cache nobody stamped for this copy (tests/arm64/run.sh on a runtime that never booted) would load
+            // every dylib from disk without a word. Eight images across the table tell: when none of those with a
+            // file is recorded as that file, it is such a cache (one or two may be roots; the boot's stamp is the
+            // full check).
+            static auto *dstat = (int (*)(const char *, void *))dsym("stat$INODE64");
+            int seen = 0, stale = 0;
+            char first[512] = "";
+            for (uint32_t k = 0; dstat && ic && ic < 20000 && k < 8; k++) {
+                u64 e[4], st[18];  // dyld_cache_image_info: address, modTime, inode, pathFileOffset; struct stat
+                char p[512];
+                if (pread(fd, e, sizeof e, io + 32ull * (ic * k / 8)) != (ssize_t)sizeof e) break;
+                ssize_t n = pread(fd, p, sizeof p - 1, (uint32_t)e[3]);
+                if (n <= 0) break;
+                p[n] = 0;
+                if (dstat((root + p).c_str(), st) != 0) continue;  // one of the host's libsystem dylibs
+                seen++;
+                if (st[1] == e[2] && st[6] == e[1]) continue;  // st_ino, st_mtimespec.tv_sec
+                if (!stale++) snprintf(first, sizeof first, "%s", p);
+            }
+            if (seen && stale == seen) {
+                const char *r = root.c_str();  // as Linux names it
+                die("%s describes other files than this runtime's (%s): cli/libexec/arm64/stamp-dyld-cache.py %s",
+                    cache.c_str(), first, strncmp(r, "/Volumes/SystemRoot/", 20) ? r : r + 19);
+            }
+            close(fd);
+            g_sim_root = root;  // open_rooted_dir's
+            return;
+        }
+        if (hide && io && ic && ic < 20000) {
             std::vector<uint8_t> raw((size_t)ic * 32);
             if (pread(fd, raw.data(), raw.size(), io) == (ssize_t)raw.size()) {
                 g_cached_paths.reserve(ic);

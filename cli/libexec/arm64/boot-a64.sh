@@ -32,6 +32,13 @@ export X86SIM_RUNTIME=${A64_RUNTIME:-$X86SIM_ROOT/runtimes/${A64_RT_DIR:-ios-27.
 # iOS 27.2 24B8117 and the iPhone Duo) is "unavailable" in CoreSimulator, which won't boot it (A64_RUNTIME: no check)
 # (stopping is always allowed: A64_STOP_ONLY ends a device that is running, unavailable or not)
 if [ -z "${A64_RUNTIME:-}" ] && [ "${A64_STOP_ONLY:-0}" != 1 ] && ! python3 "$X86SIM_ROOT/cli/libexec/arm64/device-a64.py" check "$X86SIM_DEVICE"; then exit 1; fi
+# iOS 26: a dyld cache built on a Mac (the 26.x runtimes ship none) knows its dylibs by the inode and mtime their files
+# had there, and dyld_sim takes the cache's copy of a dylib only when the file under the runtime root is that file.
+# stamp-dyld-cache.py writes this runtime's own into the cache (nothing to do the second time, or for the prebuilt
+# cache of 27.x). Without it every dylib would load from disk; arm64host refuses to start on such a cache.
+if [ "${A64_STOP_ONLY:-0}" != 1 ] && ! python3 "$X86SIM_ROOT/cli/libexec/arm64/stamp-dyld-cache.py" "$X86SIM_RUNTIME" >&2; then
+	echo "boot-a64: the dyld cache of $X86SIM_RUNTIME does not describe this copy of the runtime" >&2; exit 1
+fi
 A64_BUILD=$(basename "$(dirname "$X86SIM_RUNTIME")" | sed -n 's/^\(ios\|tvos\|watchos\|xros\)-[0-9.]*-\([0-9A-Za-z]*\)-arm64$/\2/p')
 # Platforms 1: the runtime's platform (ios, tvos, watchos): its runtimes/ dir name, else its SystemVersion.plist
 A64_PLATFORM=$(basename "$(dirname "$X86SIM_RUNTIME")" | sed -n 's/^\(ios\|tvos\|watchos\|xros\)-.*/\1/p')
