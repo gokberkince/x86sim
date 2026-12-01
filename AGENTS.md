@@ -21,6 +21,9 @@
     `res/*.mov` / `res/sdkcovGK.sks`: `tests/apps/sdkcov/res/sdkcovRes.sh`).
   - Simulator device types (`cli/lib/devicetype*.json`) come from Xcode.xip too (its XcodeSystemResources.pkg), read
     on Linux by `tools/devicetypes/extract-devicetypes.py`; which ones a runtime takes comes from the runtime's profile.
+  - iOS 26 runtimes are the exception to "never copied from a Mac": Apple ships them without a dyld shared cache and
+    builds it only in CoreSimulator, so the cache, and the runtime with it, come from a Mac (docs/DEVELOPMENT.md,
+    step 2; docs/LINUX-BUILD.md, Open). The 27.x runtimes need nothing from one.
   - The iPhone Duo's 3D model (Xcode DeviceHub's `V68.usdz`, Apple's) is never committed or shipped: each user's own
     Xcode.xip gives it (`tools/devicemodels/extract-devicemodels.py`, run by `account download-xcode` / `dev setup sdk
     --xip`) into ~/.local/share/x86sim/devicemodels; without it the launcher and web page show the Duo flat.
