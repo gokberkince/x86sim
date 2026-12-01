@@ -56,17 +56,29 @@ void set_guest_key_destructor(u64 key, u64 guest_dtor) {
 // cleared before its destructor runs (a destructor may set values again). Slots 0-9 are the reserved shared ones.
 void GuestThread::run_guest_tsd_destructors() {
     open_fault_signals();  // after libpthread's thread exit blocked every signal
-    for (int pass = 0; pass < 4; pass++) {
-        bool any = false;
-        for (int k = 10; k < kGuestTsdSlots; k++) {
-            const u64 v = tsd[k], d = g_key_dtor[k].load(std::memory_order_relaxed);
-            if (!v || !d) continue;
-            tsd[k] = 0;
-            any = true;
-            call(d, {v});
+    // iOS 26: in libpthread's order (_pthread_tsd_cleanup_new): the dynamic keys (pthread_key_create, 256 and up)
+    // first, the static ones (pthread_key_init_np) after them; it was one ascending walk. dyld counts on the order:
+    // the destructors of C++ thread_local objects hang off a dynamic key (ThreadLocalVariables::finalizeList), and
+    // the storage of a cached dylib's thread-locals is freed through a static key when the cache builder gave it
+    // one. A cache built on a Mac has those (iOS 26.4: keys 125-175; the prebuilt 27.2 cache has none), so the
+    // destructors ran on freed storage and wrote into it: "gheap: free(0x5f2c8e1d0a7b4f63): not a heap block", and
+    // backboardd crashed in objc_release about a minute after boot. tests/arm64/tsdorder.c checks the order.
+    constexpr int kFirstDynamic = 256;  // __pthread_tsd_start
+    const auto run = [this](int lo, int hi) {
+        for (int pass = 0; pass < 4; pass++) {
+            bool any = false;
+            for (int k = lo; k < hi; k++) {
+                const u64 v = tsd[k], d = g_key_dtor[k].load(std::memory_order_relaxed);
+                if (!v || !d) continue;
+                tsd[k] = 0;
+                any = true;
+                call(d, {v});
+            }
+            if (!any) break;
         }
-        if (!any) break;
-    }
+    };
+    run(kFirstDynamic, kGuestTsdSlots);
+    run(10, kFirstDynamic);
 }
 
 static void destroy_guest_thread(void *p) {
