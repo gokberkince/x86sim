@@ -175,7 +175,7 @@ std::string stub_real_copy(const std::string &install, const std::vector<uint8_t
 }  // namespace
 
 std::vector<std::string> cache_exports(const std::string &cache_path, const std::string &image, std::vector<u64> *addrs,
-                                       u64 *text_lo, u64 *text_hi) {
+                                       u64 *text_lo, u64 *text_hi, bool required) {
     struct File { const uint8_t *p; size_t size; };
     std::vector<File> files;
     static const char *suffixes[] = {"", ".01", ".02", ".03", ".04", ".05", ".06", ".07", ".08", ".09", ".10"};
@@ -227,8 +227,30 @@ std::vector<std::string> cache_exports(const std::string &cache_path, const std:
         break;
     }
     for (auto &f : files) munmap((void *)f.p, f.size);
-    if (out.empty()) die("%s: not in the cache or no exports", image.c_str());
+    if (out.empty() && required) die("%s: not in the cache or no exports", image.c_str());
     return out;
+}
+
+// iOS 26: objc_msgSend's branch to its cache-miss routine is read from the cache file (native_objc_prepare runs
+// before dyld_sim maps the cache). The same file walk as cache_exports, for one address.
+uint32_t cache_word(const std::string &cache_path, u64 addr) {
+    static const char *suffixes[] = {"", ".01", ".02", ".03", ".04", ".05", ".06", ".07", ".08", ".09", ".10"};
+    static auto *dopen = (int (*)(const char *, int, ...))dsym("open");
+    for (const char *s : suffixes) {
+        int fd = dopen((cache_path + s).c_str(), O_RDONLY);
+        if (fd < 0) break;
+        uint32_t mo = 0, mc = 0, word = 0;
+        bool hit = false;
+        if (pread(fd, &mo, 4, 0x10) == 4 && pread(fd, &mc, 4, 0x14) == 4 && mc < 64)
+            for (uint32_t i = 0; i < mc && !hit; i++) {
+                u64 m[3];  // dyld_cache_mapping_info: address, size, fileOffset
+                if (pread(fd, m, sizeof m, mo + 32 * i) != (ssize_t)sizeof m) break;
+                if (addr >= m[0] && addr + 4 <= m[0] + m[1]) hit = pread(fd, &word, 4, m[2] + (addr - m[0])) == 4;
+            }
+        close(fd);
+        if (hit) return word;
+    }
+    return 0;
 }
 
 StubLib build_stub_dylib(const std::string &install, const std::vector<std::string> &exports) {
