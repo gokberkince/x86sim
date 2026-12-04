@@ -719,6 +719,7 @@ struct Forward final : Dynarmic::A64::UserCallbacks {
         if (auto w = agdl_read_code(a)) return w;
         if (auto w = astc_read_code(a)) return w;
         if (auto w = lzfse_read_code(a)) return w;
+        if (auto w = cadraw_read_code(a)) return w;
         if (auto w = agout_read_code(a)) return w;
         if (auto w = agchk_read_code(a)) return w;
         if (__builtin_expect(!blwatch_sites().empty() || blwatch_named_init(), 0))
@@ -1179,6 +1180,7 @@ void memlog_shared_stats(bool with_save) {
     logf("memlog: maps (MB) %s", Dynarmic::A64::Jit::GetMemoryReport(*g_shared_code).c_str());
     if (!with_save) return;  // RAM 3: the periodic MEMLOG thread: the maps line only
     native_objc_stats();
+    cadraw_stats();
     jitcache_save_if_shared();
 }
 
@@ -1193,6 +1195,7 @@ void GuestThread::CallSVC(uint32_t swi) {
     if (swi == kDyldScanSvcA || swi == kDyldScanSvcB) { dyld_scan_step(*this, swi == kDyldScanSvcB); return; }
     if (swi == kSwiftTypeSvc) { swifttype_step(*this); return; }
     if (swi == kAstcSvc) { astc_step(*this); return; }
+    if (swi == kCaDrawSvc || swi == kCaDrawRetSvc) { cadraw_step(*this, swi, pc0 - 4); return; }
     if (swi == kLzfseSvcA || swi == kLzfseSvcB) { lzfse_step(*this, swi == kLzfseSvcB); return; }
     if (swi >= kLzfseSvcDestroy && swi <= kLzfseSvcInit) { lzfse_stream_step(*this, swi); return; }
     if (swi == kBlWatchSvc) {  // X86SIM_A64_BLWATCH: the original b / bl at svc's address, logged and made

@@ -21,7 +21,7 @@ if(X86SIM_JIT_LTO AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND X86SIM_LLD)
 endif()
 add_subdirectory(${DYNARMIC_SRC} dynarmic EXCLUDE_FROM_ALL)
 add_executable(a64hugecopy a64hugecopy.c)
-add_library(arm64jit SHARED host.cpp jit.cpp boundary.cpp handlers.cpp malloc.cpp objc.cpp gheap.cpp signals.cpp fp16.cpp stubdylib.cpp jitcache.cpp dyldsim.cpp guestlibc.cpp swiftconf.cpp swiftscan.cpp astc.cpp lzfse.cpp gdbstub.cpp prof.cpp callconv.S)
+add_library(arm64jit SHARED host.cpp jit.cpp boundary.cpp handlers.cpp malloc.cpp objc.cpp gheap.cpp signals.cpp fp16.cpp stubdylib.cpp jitcache.cpp dyldsim.cpp guestlibc.cpp swiftconf.cpp swiftscan.cpp astc.cpp lzfse.cpp cadraw.cpp cadraw_kernels.c gdbstub.cpp prof.cpp callconv.S)
 target_compile_options(arm64jit PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-O2 -mcx16 -Wall -fvisibility=hidden>)
 target_link_options(arm64jit PRIVATE -static-libstdc++ -static-libgcc -Wl,--no-undefined)
 target_link_libraries(arm64jit PRIVATE dynarmic pthread)
@@ -36,3 +36,7 @@ add_library(lzfse_x86sim STATIC third_party/lzfse/lzfse_decode.c third_party/lzf
             third_party/lzfse/lzfse_fse.c third_party/lzfse/lzvn_decode_base.c)
 target_compile_options(lzfse_x86sim PRIVATE -O2 -fvisibility=hidden -fPIC -w)
 target_link_libraries(arm64jit PRIVATE lzfse_x86sim)
+# Speed 36: the host forms of CoreAnimation's software-renderer functions (cadraw.cpp). They are compiled for AVX2
+# and FMA and called only on a CPU that reports both; they must give the same bits as the arm64 code, so no multiply
+# and add is fused that the source does not fuse.
+set_source_files_properties(cadraw_kernels.c PROPERTIES COMPILE_OPTIONS "-O2;-mavx2;-mfma;-ffp-contract=off;-fvisibility=hidden")

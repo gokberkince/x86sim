@@ -203,6 +203,13 @@ constexpr u32 kAstcSvc = 0xfff0;
 constexpr u32 kLzfseSvcA = 0xffef, kLzfseSvcB = 0xffee;
 // "svc #0xffed".."#0xffea": compression_stream_init / _reinit / _process / _destroy (lzfse.cpp)
 constexpr u32 kLzfseSvcInit = 0xffed, kLzfseSvcReinit = 0xffec, kLzfseSvcProc = 0xffeb, kLzfseSvcDestroy = 0xffea;
+// "svc #0xff40": Speed 36, the entry of a CoreAnimation software-renderer function that has a host form (cadraw.cpp),
+// substituted by MemoryReadCode. "svc #0xff3f": such a function's return, in the verify mode only.
+constexpr u32 kCaDrawSvc = 0xff40, kCaDrawRetSvc = 0xff3f;
+void cadraw_prepare(const std::string &cache_path);
+std::optional<u32> cadraw_read_code(u64 a);
+void cadraw_step(GuestThread &t, u32 swi, u64 at);  // at: the address of the svc
+void cadraw_stats();  // calls taken and declined, into the process log
 void lzfse_prepare(const std::string &cache_path);
 std::optional<u32> lzfse_read_code(u64 a);
 void astc_prepare(const std::string &cache_path);

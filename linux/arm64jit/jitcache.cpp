@@ -64,6 +64,7 @@ constexpr u64 kCacheHi = 0x300000000ull;
 // alone keeps every image chunk (tools/launcher x86sim-aot mirrors this value: core/src/key.rs).
 // Loading still checks what can be checked: the prelude size and handler layout, reloc kinds, the image UUID.
 // History (newest first):
+//   0x44 Speed 36: entries of CoreAnimation's software-renderer span functions read as svc (cadraw.cpp)
 //   0x43 RAM 14: an unlinked link site's no-halt path goes to the fast dispatch probe (image sites are no longer linked
 //        to live-translated code)
 //   0x42 register writes before a guest load / store are kept (a fault's handler sees the exact guest state)
@@ -95,7 +96,7 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //   0x18 RSB on
 //   0x17 Swift scan steps found per runtime
 //   0x15 Speed 20: lock-free exclusive monitor
-constexpr u64 kCodegenVersion = 0x00000043ull;
+constexpr u64 kCodegenVersion = 0x00000044ull;
 // kCodegenVersion (bits 0-15), code-shaping env flags (16-18), placement table hash (32-63). The load base is not
 // part of it (relocations cover every base; a mapped image is keyed by its layout instead, see LoadPersistentCache).
 u64 g_build = kCodegenVersion;
