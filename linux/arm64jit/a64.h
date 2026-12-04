@@ -210,6 +210,12 @@ void cadraw_prepare(const std::string &cache_path);
 std::optional<u32> cadraw_read_code(u64 a);
 void cadraw_step(GuestThread &t, u32 swi, u64 at);  // at: the address of the svc
 void cadraw_stats();  // calls taken and declined, into the process log
+// "svc #0xff3e": Speed 37, the entry of Metal's MTLCreateSystemDefaultDevice (nometal.cpp), substituted by MemoryReadCode.
+constexpr u32 kNoMetalSvc = 0xff3e;
+void nometal_prepare(const std::string &cache_path);
+std::optional<u32> nometal_read_code(u64 a);
+void nometal_step(GuestThread &t, u64 at);  // at: the address of the svc
+void nometal_stats();  // calls run and calls answered at once, into the process log
 void lzfse_prepare(const std::string &cache_path);
 std::optional<u32> lzfse_read_code(u64 a);
 void astc_prepare(const std::string &cache_path);
