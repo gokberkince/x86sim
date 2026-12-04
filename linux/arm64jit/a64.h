@@ -235,6 +235,7 @@ uint32_t thunk_count();                // acquire-load of published thunk count 
 
 bool memcheck();            // X86SIM_A64_MEMCHECK=1: inline address check per guest access (RAM 3; jit.cpp)
 bool strict_monitor();      // X86SIM_A64_STRICT_MONITOR=1: dynarmic's global exclusive monitor (handlers.cpp)
+bool unfused_fma();         // no AVX + FMA on this host: a multiply-add is translated as a multiply and an add (jit.cpp)
 bool timebase_apple();       // X86SIM_A64_TIMEBASE=apple: guest mach time at 24 MHz (handlers.cpp)
 void tb_convert_qos_changes(void *list, int n);  // kevent_qos_s timer changes: guest ticks -> ns (handlers.cpp)
 u64 tb_ns_to_ticks(u64 ns);

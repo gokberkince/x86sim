@@ -908,6 +908,25 @@ bool memcheck() {
     return v;
 }
 
+// Perf 23: a host without usable AVX and FMA (an older CPU, or a virtual machine whose CPU model hides them) has no
+// fused multiply-add instruction, and dynarmic then calls its software implementation for every fmadd / fmla /
+// frecps / frsqrts: about 300 times the cost of the instruction (a per-pixel colour matrix over 16.8 M pixels took
+// 7.9 s against 0.03 s for the same loop as x86 code, and 0.1 s with this). CoreAnimation's software renderer,
+// CoreGraphics and CoreText do that arithmetic per pixel. On such a host a multiply-add is translated as a multiply
+// and an add (dynarmic's Unsafe_UnfuseFMA): rounded twice instead of once, so a result can differ in its last bit,
+// and a NaN operand is propagated as x86 does it. That is what the same source gives as x86 code without FMA. A host
+// with AVX and FMA is not affected: dynarmic takes its fused paths first. X86SIM_A64_EXACT_FMA=1 keeps the software
+// implementation. Code translated before this change stays as it was: on such a host, rebuild the AOT image.
+bool unfused_fma() {
+    static const bool v = [] {
+        const char *e = getenv("X86SIM_A64_EXACT_FMA");
+        if (e && atoi(e) == 1) return false;
+        __builtin_cpu_init();
+        return !(__builtin_cpu_supports("avx") && __builtin_cpu_supports("fma"));
+    }();
+    return v;
+}
+
 static std::unique_ptr<Dynarmic::A64::Jit> make_jit(const Dynarmic::A64::UserConfig &cfg) {
     if (shared_translations()) return std::make_unique<Dynarmic::A64::Jit>(cfg, shared_code(cfg));
     return std::make_unique<Dynarmic::A64::Jit>(cfg);
@@ -984,6 +1003,10 @@ GuestThread::GuestThread() {
         c.persist_svc_hi = kStubBase + 3 * kStubSlot;
     }
     native_objc_configure_jit(c);
+    if (unfused_fma()) {  // Perf 23 (above); shared_code() copies this configuration
+        c.unsafe_optimizations = true;
+        c.optimizations |= Dynarmic::OptimizationFlag::Unsafe_UnfuseFMA;
+    }
     // Per-thread caches (X86SIM_A64_SHARED=0): a full cache is cleared, which also drops its block metadata (in
     // glibc malloc, ~3x the code). 16 MB bounds a thread at ~60 MB.
     c.code_cache_size = (getenv("X86SIM_A64_CODECACHE_MB") ? atoi(getenv("X86SIM_A64_CODECACHE_MB")) : 16) << 20;
