@@ -72,6 +72,7 @@ constexpr u64 kCacheHi = 0x300000000ull;
 // alone keeps every image chunk (tools/launcher x86sim-aot mirrors this value: core/src/key.rs).
 // Loading still checks what can be checked: the prelude size and handler layout, reloc kinds, the image UUID.
 // History (newest first):
+//   0x48 Speed 36: entries of CoreAnimation's software-renderer span functions read as svc (cadraw.cpp)
 //   0x47 Typing 1: indirect branches (br / blr, objc_msgSend's IMP) probe the fast dispatch table inline (own jump per
 //        site); returns and probes of blocks that do not write FPCR use the entry FPCR (no FPCR load)
 //   0x46 Load 1: shared link sites 16 / 15 bytes (PC stored by prelude entries), block entries 4-byte aligned,
@@ -107,7 +108,7 @@ constexpr u64 kCacheHi = 0x300000000ull;
 //   0x18 RSB on
 //   0x17 Swift scan steps found per runtime
 //   0x15 Speed 20: lock-free exclusive monitor
-constexpr u64 kCodegenVersion = 0x00000047ull;
+constexpr u64 kCodegenVersion = 0x00000048ull;
 // kCodegenVersion (bits 0-15), code-shaping env flags (16-18), placement table hash (32-63) xor the host CPU's
 // features (below). The load base is not part of it (relocations cover every base; a mapped image is keyed by its
 // layout instead, see LoadPersistentCache).
