@@ -415,7 +415,8 @@ pub fn drop(jobs: &mut Vec<String>, label: &str) {
 }
 
 /// Platforms 1: the shared lists name iOS jobs a tvOS / watchOS / visionOS runtime doesn't ship (cfprefsd's system
-/// daemon, containermanagerd.system, fontservicesd, appprotectiond, ...): those are left out there. Returns them.
+/// daemon, containermanagerd.system, fontservicesd, appprotectiond, ...), and jobs of iOS 27 an iOS 26 runtime doesn't
+/// ship: those are left out there. Returns them.
 pub fn keep_shipped(jobs: &mut Vec<String>, runtime: &Path) -> Vec<String> {
     const DIRS: [&str; 5] =
         ["System/Library/LaunchDaemons", "System/Library/LaunchAngels", "Developer/Library/LaunchDaemons", "System/Library/NanoLaunchDaemons", "System/Library/NanoLaunchDaemonsAltAccount"];

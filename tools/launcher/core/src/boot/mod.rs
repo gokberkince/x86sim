@@ -229,6 +229,15 @@ pub fn stop_cli() -> Result<i32> {
     Ok(0)
 }
 
+/// Whether the runtime's dyld cache is one CoreSimulator built (dyld_cache_header's dylibsExpectedOnDisk, bit 0x100 of
+/// the word at 0xdc): dyld_sim then compares each dylib's file with the identity the cache recorded for it.
+fn dyld_cache_expects_files(runtime: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 0xe0];
+    let cache = runtime.join("System/Library/Caches/com.apple.dyld/dyld_sim_shared_cache_arm64");
+    std::fs::File::open(cache).and_then(|mut f| f.read_exact(&mut head)).is_ok() && head.starts_with(b"dyld_v1") && head[0xdd] & 0x01 != 0
+}
+
 /// `x86sim ctl boot [JOB...]`: boots A64_DEVICE (extra JOBs: mksimdevice's job specs). Exit 3 at a host limit, 1 when
 /// the device can't boot.
 pub fn start(extra: &[String]) -> Result<i32> {
@@ -279,6 +288,18 @@ pub fn start(extra: &[String]) -> Result<i32> {
     }
     if env("A64_GATE_ONLY") == "1" {
         return Ok(0);
+    }
+    // iOS 26: a dyld cache built on a Mac (the 26.x runtimes ship none) knows its dylibs by the inode and mtime their
+    // files had there, and dyld_sim takes the cache's copy of a dylib only when the file under the runtime root is that
+    // file. stamp-dyld-cache.py writes this runtime's own into the cache (nothing to do the second time). Without it
+    // every dylib would load from disk; arm64host refuses to start on such a cache. The prebuilt cache of 27.x has no
+    // such records and is not looked at further, so its boots run no Python.
+    if dyld_cache_expects_files(&runtime) {
+        let script = root.join("cli/libexec/arm64/stamp-dyld-cache.py");
+        // its report on stderr, as the boot's own lines
+        if !Command::new("python3").arg(&script).arg(&runtime).stdout(std::io::stderr()).status().is_ok_and(|s| s.success()) {
+            return Err(fail(1, format!("x86sim boot: the dyld cache of {} does not describe this copy of the runtime (python3 {})", runtime.display(), script.display())));
+        }
     }
     let rtname = runtime.parent().and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned();
     let (platform, build) = match crate::sim::parse_runtime_dir(&rtname) {
@@ -558,11 +579,11 @@ impl Boot {
         for j in self.cfg.var("A64_DROP").split_whitespace().map(str::to_string).chain(f.drop.iter().cloned()) {
             jobs::drop(&mut jobs, &j);
         }
-        if self.platform != "ios" {
-            let gone = jobs::keep_shipped(&mut jobs, &self.runtime);
-            if !gone.is_empty() {
-                info!("not in this {} runtime: {}", self.platform, gone.join(" "));
-            }
+        // on iOS too: the lists are written for 27.x and name jobs an iOS 26 runtime doesn't ship (com.apple.campo),
+        // and mksimdevice refuses a job without a plist
+        let gone = jobs::keep_shipped(&mut jobs, &self.runtime);
+        if !gone.is_empty() {
+            info!("not in this {} runtime: {}", self.platform, gone.join(" "));
         }
         // Speed 10: A64_CLONE_FROM=<device dir> starts a new device (no data/ yet) from a copy of that device's data/,
         // like simctl clone (a fresh device's first boot otherwise builds the LaunchServices database for ~80 s)
@@ -969,4 +990,28 @@ pub fn scope_cli(dev: Option<&Path>, cmd: &[String]) -> Result<i32> {
     let cfg = Cfg::load(&dev.map(crate::limits::device_vars).unwrap_or_default())?;
     let argv: Vec<&std::ffi::OsStr> = cmd.iter().map(|s| s.as_ref()).collect();
     Err(container::scope(&|k| cfg.var(k), &format!("x86sim-{}", std::process::id()), &argv).env_clear().envs(&cfg.env).exec().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dyld_cache_built_by_coresimulator_is_recognised() {
+        let rt = std::env::temp_dir().join(format!("boot-dyld-{}", std::process::id()));
+        let dir = rt.join("System/Library/Caches/com.apple.dyld");
+        std::fs::create_dir_all(&dir).unwrap();
+        // no cache in the runtime
+        assert!(!dyld_cache_expects_files(&rt));
+        // a prebuilt cache (27.x)
+        let mut head = vec![0u8; 0x200];
+        head[..16].copy_from_slice(b"dyld_v1   arm64\0");
+        std::fs::write(dir.join("dyld_sim_shared_cache_arm64"), &head).unwrap();
+        assert!(!dyld_cache_expects_files(&rt));
+        // dylibsExpectedOnDisk
+        head[0xdc..0xe0].copy_from_slice(&0x100u32.to_le_bytes());
+        std::fs::write(dir.join("dyld_sim_shared_cache_arm64"), &head).unwrap();
+        assert!(dyld_cache_expects_files(&rt));
+        std::fs::remove_dir_all(&rt).unwrap();
+    }
 }

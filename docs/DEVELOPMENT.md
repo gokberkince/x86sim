@@ -76,6 +76,20 @@ phone) from the hub's Setup page; see [docs/RELEASE.md](RELEASE.md). From source
    `runtimes/watchos-...` / `runtimes/xros-...`, and
    `x86sim device create --model "Apple TV 4K (3rd generation) (at 1080p)" tv` or `--model "Apple Watch Series 11 (46mm)"
    watch` (the newest runtime of the model's platform). Boot one with `A64_DEVICE=var/device-a64-tv` as usual.
+   **iOS 26 runtimes** boot as well, with two things from a Mac (`x86sim runtime fetch` lists 27.x only). One is the
+   runtime bundle, `iOS 26.4.simruntime`, put where `runtime fetch` puts one:
+   `runtimes/ios-26.4-23E244-arm64/extracted/Library/Developer/CoreSimulator/Profiles/Runtimes/`, with
+   `runtimes/ios-26.4-23E244-arm64/RuntimeRoot` a link to its `Contents/Resources/RuntimeRoot`. The other is the dyld
+   shared cache: Apple ships the 26.x runtimes without one (the 27.x ones carry theirs) and only CoreSimulator builds
+   it, when Xcode first boots a device on that runtime. Copy
+   `/Library/Developer/CoreSimulator/Caches/dyld/<macOS build>/com.apple.CoreSimulator.SimRuntime.iOS-26-4.23E244/dyld_sim_shared_cache_arm64*`
+   into `RuntimeRoot/System/Library/Caches/com.apple.dyld/`, then
+   `x86sim device create --model "iPhone SE (3rd generation)" --ios 26.4 ios26`. The cache knows each dylib by the
+   inode and mtime its file had on the Mac; a boot checks that and writes this copy's into it
+   (`cli/libexec/arm64/stamp-dyld-cache.py`, the one place a boot runs Python, and only for such a cache), so the
+   cache has to be writable at the first one. The job lists are written for 27.x: a boot leaves out the jobs a 26.x
+   runtime does not ship and names them (`not in this ios runtime: com.apple.campo`). There is no placement table or
+   training file for these builds: they start slower than 27.x. Checked with iOS 26.4 (23E244).
 3. **Build and install Darling** (bin/darling must be setuid root, so this asks for sudo):
    ```sh
    make darling-install                  # configures external/darling -> $X86SIM_PREFIX, builds, installs
