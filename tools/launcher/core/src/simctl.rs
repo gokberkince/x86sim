@@ -547,7 +547,13 @@ pub fn runtime_program(root: &str, prog: &str) -> Option<String> {
 /// stdout + stderr passed to `out` as they come. Its wait status; None when it outlived `timeout` (a line on `err`).
 pub fn run_in_device(dev: &Dev, path: &str, args: &[String], env: &Map<String, Value>, timeout: f64, out: &mut dyn FnMut(&[u8]), err: &mut dyn FnMut(&str)) -> Result<Option<i32>> {
     let o = format!("tmp/x86sim-spawn-{}.out", rand_hex(8));
-    let r = check(request(dev, "spawn", json!({"path": path, "args": args, "env": env, "stdout": o}), 60)?, "spawn")?;
+    let mut req = json!({"path": path, "args": args, "env": env, "stdout": o});
+    // X86SIM_SPAWN_STDERR=null: the program's stderr is dropped instead of joining its stdout, for a caller that
+    // parses what the program prints (the translator's and dyld's own lines go to stderr)
+    if std::env::var("X86SIM_SPAWN_STDERR").is_ok_and(|v| v == "null") {
+        req["stderr"] = "/dev/null".into();
+    }
+    let r = check(request(dev, "spawn", req, 60)?, "spawn")?;
     let (outf, exitf) = (dev.data().join(&o), dev.data().join(format!("{o}.exit")));
     let mut pos = 0u64;
     let end = Instant::now() + Duration::from_secs_f64(timeout.max(0.0));

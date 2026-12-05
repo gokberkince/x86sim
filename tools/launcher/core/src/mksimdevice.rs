@@ -455,6 +455,41 @@ pub fn udid(dev: &Path) -> String {
     uuid5_url(dev.as_os_str().as_encoded_bytes())
 }
 
+/// The device's UDID for this boot. X86SIM_UDID_SEED: the UDID is made from this name instead of the path, for a host
+/// that keeps every device at the same path (one phone per container) and still needs each to have its own UDID. The
+/// tools read the UDID from sim.env, so every command that regenerates the device has to carry the same seed.
+fn device_udid(env: &Env, dev: &Path) -> String {
+    env.val("X86SIM_UDID_SEED").map_or_else(|| udid(dev), |seed| uuid5_url(seed.as_bytes()))
+}
+
+/// The tree's own SimulatorHID plug-in, host/simhid/<arch>/SimulatorHID.framework (the input path before 0.9), for a
+/// phone on a host without Apple's SimulatorHID (no Xcode.xip: a server that embeds the engine). It serves
+/// <data>/simhid.sock itself, inside backboardd, so such a phone needs neither Apple's parts nor the indigohid job.
+/// None where Apple's is set up, which then is the phone's input as before.
+pub fn own_hid(root: &Path, platform: &str) -> Option<PathBuf> {
+    if crate::applesim::simulator_hid(platform).is_some() {
+        return None;
+    }
+    own_hid_in(root, platform)
+}
+
+fn own_hid_in(root: &Path, platform: &str) -> Option<PathBuf> {
+    let arch = if platform == "ios" { "arm64".to_string() } else { format!("arm64-{platform}") };
+    let p = root.join("host/simhid").join(arch).join("SimulatorHID.framework");
+    p.join("SimulatorHID").is_file().then_some(p)
+}
+
+/// X86SIM_SIMENV_<NAME>=value: NAME=value in every process of the simulator, which is where a library given in
+/// X86SIM_INSERT reads its settings (a path in it is the simulator's view of the path, /Volumes/SystemRoot/...). It
+/// never replaces a variable the device setup sets itself.
+fn forward_simenv(env: &Env, child: &mut Env) {
+    for (k, v) in &env.0 {
+        if let Some(name) = k.strip_prefix("X86SIM_SIMENV_").filter(|n| !n.is_empty() && !child.0.contains_key(*n)) {
+            child.put(name, v.clone());
+        }
+    }
+}
+
 /// uuid5(NAMESPACE_URL, name), upper case
 pub fn uuid5_url(name: &[u8]) -> String {
     const URL_NS: [u8; 16] = [0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8];
@@ -678,7 +713,7 @@ pub fn make(dev: &Path, jobs: &[String], env: &Env) -> Result<String> {
     let (runtime, state) = env.config()?;
     runtime_root_shape(&runtime);
     let platform = Platform::of_runtime(&runtime);
-    let udid = udid(&dev);
+    let udid = device_udid(env, &dev);
     let data = dev.join("data");
     let climb = "/..".repeat(dv(realpath(&runtime)).trim_matches('/').split('/').count());
     let c = Ctx { env, root: root.clone(), dev: dev.clone(), data: data.clone(), runtime: runtime.clone(), platform, climb };
@@ -847,6 +882,7 @@ pub fn make(dev: &Path, jobs: &[String], env: &Env) -> Result<String> {
     ] {
         child.put(k, v.clone());
     }
+    forward_simenv(env, &mut child);
     let mut sim = child.clone();
     for (k, v) in [("DYLD_ROOT_PATH", &rt), ("IPHONE_SIMULATOR_ROOT", &rt), ("SIMULATOR_ROOT", &rt), ("IPHONE_SHARED_RESOURCES_DIRECTORY", &home), ("SIMULATOR_SHARED_RESOURCES_DIRECTORY", &home)] {
         sim.put(k, v.clone());
@@ -918,7 +954,11 @@ pub fn make(dev: &Path, jobs: &[String], env: &Env) -> Result<String> {
         sim.put("SIMULATOR_FRAMEBUFFER_FRAMEWORK", fb);
     }
     // Apple's SimulatorHID (the user's Xcode.xip) for backboardd; a device with two integrated displays (iPhone Duo)
-    // gets host/indigohid's hinge bundle, which runs Apple's and adds the hinge. X86SIM_HID=0 leaves it out.
+    // gets host/indigohid's hinge bundle, which runs Apple's and adds the hinge. Without Apple's: the tree's own plug-in
+    // (own_hid), which has the hinge in it. X86SIM_HID=0 leaves it out.
+    if let Some(own) = own_hid(&root, platform.key()).filter(|_| !env.is("X86SIM_HID", "0")) {
+        sim.put("SIMULATOR_HID_SYSTEM_MANAGER", dv(&own));
+    }
     if let Some(hid) = crate::applesim::simulator_hid(platform.key()).filter(|_| !env.is("X86SIM_HID", "0")) {
         match host("host/indigohid/X86SimHinge.framework").filter(|_| disp > 1) {
             Some(hinge) => {
@@ -1024,6 +1064,41 @@ mod tests {
     fn udid_is_uuid5_of_the_path() {
         // uuid.uuid5(uuid.NAMESPACE_URL, "/srv/projects/x86sim/var/device-a64")
         assert_eq!(udid(Path::new("/srv/projects/x86sim/var/device-a64")), "20E9856F-3080-5154-B2D2-C1472F9CBC99");
+    }
+
+    #[test]
+    fn udid_seed_replaces_the_path() {
+        let dev = Path::new("/srv/projects/x86sim/var/device-a64");
+        // uuid.uuid5(uuid.NAMESPACE_URL, "pod-7f3a")
+        assert_eq!(device_udid(&Env::default().set("X86SIM_UDID_SEED", "pod-7f3a"), dev), "534A14D6-1EA9-5A5B-A485-971152CF31AD");
+        assert_eq!(device_udid(&Env::default(), dev), udid(dev));
+        assert_eq!(device_udid(&Env::default().set("X86SIM_UDID_SEED", ""), dev), udid(dev));
+    }
+
+    #[test]
+    fn own_hid_is_the_plugin_binary_of_the_platform() {
+        let root = std::env::temp_dir().join(format!("mksim-hid-{}", std::process::id()));
+        let fw = root.join("host/simhid/arm64/SimulatorHID.framework");
+        std::fs::create_dir_all(&fw).unwrap();
+        assert_eq!(own_hid_in(&root, "ios"), None);
+        std::fs::write(fw.join("SimulatorHID"), b"").unwrap();
+        assert_eq!(own_hid_in(&root, "ios"), Some(fw));
+        assert_eq!(own_hid_in(&root, "tvos"), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn simenv_variables_are_added_and_replace_nothing() {
+        let env = Env::default()
+            .set("X86SIM_SIMENV_MY_SOCKET", "/Volumes/SystemRoot/run/my.sock")
+            .set("X86SIM_SIMENV_", "no name")
+            .set("X86SIM_SIMENV_DYLD_INSERT_LIBRARIES", "/other.dylib")
+            .set("X86SIM_INSERT", "a.dylib");
+        let mut child = Env::default().set("DYLD_INSERT_LIBRARIES", "libsimshim.dylib");
+        forward_simenv(&env, &mut child);
+        assert_eq!(child.get("MY_SOCKET"), Some("/Volumes/SystemRoot/run/my.sock"));
+        assert_eq!(child.get("DYLD_INSERT_LIBRARIES"), Some("libsimshim.dylib"));
+        assert_eq!(child.0.len(), 2);
     }
 
     #[test]

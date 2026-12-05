@@ -413,7 +413,11 @@ impl Boot {
         if keep_widgets != "1" && self.platform == "ios" {
             prep::icon_state(&dev.join("data/Library/SpringBoard"), &sim_var(&senv, "SIMULATOR_LEGACY_ASSET_SUFFIX"), &self.runtime.join("System/Library/CoreServices/SpringBoard.app"))?;
         }
-        prep::accessibility_off(&dev.join("data/Library/Preferences/com.apple.Accessibility.plist"))?;
+        // X86SIM_KEEP_ACCESSIBILITY=1: the host's own reader (a library it inserts) owns these preferences and set them
+        // before the boot; nothing in such a tree turns them on again as simax does
+        if self.cfg.var("X86SIM_KEEP_ACCESSIBILITY") != "1" {
+            prep::accessibility_off(&dev.join("data/Library/Preferences/com.apple.Accessibility.plist"))?;
+        }
         let udid = sim_var(&senv, "SIMULATOR_UDID");
         let lsim_log = prefix.join(format!("private/var/tmp/com.apple.CoreSimulator.SimDevice.{udid}/launchd.log"));
         for s in ["", ".1", ".2"] {
@@ -562,11 +566,14 @@ impl Boot {
 
     /// The device's job list (jobs.rs), its pairing, then mksimdevice
     fn write_device(&mut self, dev: &Path, fm_mac: &str, extra: &[String]) -> Result<jobs::Features> {
-        let hid_problem = crate::applesim::problem(Some(self.platform));
+        // without Apple's SimulatorHID the tree's own plug-in (mksimdevice::own_hid) is the phone's input when it is
+        // there: Apple's parts are not asked for then, and nothing would talk to the indigohid job
+        let own_hid = crate::mksimdevice::own_hid(&crate::aot::repo_root(), self.platform).is_some();
+        let hid_problem = if own_hid { None } else { crate::applesim::problem(Some(self.platform)) };
         if let Some(p) = &hid_problem {
             warn!("NO INPUT on this phone (no touches, keys or buttons): {p}");
         }
-        let hid = hid_problem.is_none() && self.cfg.var("X86SIM_HID") != "0";
+        let hid = !own_hid && hid_problem.is_none() && self.cfg.var("X86SIM_HID") != "0";
         let mut jobs = jobs::list(self.platform, &self.hostdir, &self.cfg.or("A64_JOBS", "std"), !fm_mac.is_empty(), hid);
         let f = jobs::features(dev);
         if !f.changed.is_empty() {
@@ -852,7 +859,9 @@ impl Boot {
     /// runtime's residents, ranked higher for the image (hot.rs RESIDENT_WEIGHT): the union over boots.
     fn aot_upkeep(&self, dev: &Path, st: &Path, prefix: &Path, jc: &Path) -> Option<std::thread::JoinHandle<()>> {
         let aot = crate::aot::bin();
-        if !is_exec(&aot) {
+        // X86SIM_AOT_UPKEEP=0: none, for a host whose phones live for one job and have no cache to keep up. With
+        // A64_KEEP=1 and no other watch the boot command then ends after its summary instead of staying for this.
+        if !is_exec(&aot) || self.cfg.var("X86SIM_AOT_UPKEEP") == "0" {
             return None;
         }
         // the installed translator must key its cache as x86sim aot names the image (core key.rs): said at once
