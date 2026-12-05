@@ -1,9 +1,9 @@
 #!/bin/bash
 # arm64 iOS-simulator builds of the shims loaded into simulator processes (they call
-# the guest's frameworks, so they must be guest code): simshim, SimFramebuffer (simfb), the host side of Apple's SimulatorHID (indigohid),
+# the guest's frameworks, so they must be guest code): simshim, SimFramebuffer (simfb), the host side of Apple's SimulatorHID (indigohid), the tree's own SimulatorHID (simhid),
 # metalhostd (+vkmtl), iosurfaced, mtlprobe, openurl, netconfig, fpsim2host, nisimhost, fseventsd, mmhost, pairsimhost. Output under host/<name>/arm64/ (mksimdevice picks
 # them up).
-# Usage: build/mac-build-arm64-shims.sh [simshim simax simnet simaudio simfb indigohid metalhostd iosurfaced mtlprobe openurl netconfig fpsim2host nisimhost fseventsd mmhost pairsimhost simswt xcrt ideagent]
+# Usage: build/mac-build-arm64-shims.sh [simshim simax simnet simaudio simfb indigohid simhid metalhostd iosurfaced mtlprobe openurl netconfig fpsim2host nisimhost fseventsd mmhost pairsimhost simswt xcrt ideagent]
 # Platforms 1: X86SIM_PLATFORM=tvos|watchos builds the same for the tvOS / watchOS simulator (dyld_sim takes only
 # Mach-Os of its own platform) into host/<name>/arm64-tvos|arm64-watchos (default ios: host/<name>/arm64).
 set -e
@@ -65,6 +65,12 @@ simfb)
 		-DWIDTH0=1206 -DHEIGHT0=2622 -O1 -Wall -Wno-unused-parameter -fvisibility=hidden -dynamiclib \
 		-install_name /System/Library/PrivateFrameworks/SimFramebuffer.framework/SimFramebuffer -framework CoreFoundation \
 		-framework CoreGraphics -framework IOSurface -lobjc -o SimFramebuffer simfb.c" ;;
+simhid)
+	# the tree's own SimulatorHID plug-in (iOS): the input of a phone on a host without Apple's SimulatorHID (no
+	# Xcode.xip), loaded by backboardd from host/simhid/arm64/SimulatorHID.framework (mksimdevice.rs own_hid)
+	tar cf - -C "$X/host/simhid" simhid.m | build a64hid "$X/host/simhid/arm64$SUF/SimulatorHID.framework/SimulatorHID" "$CC \
+		-O1 -Wall -Wno-unused-parameter -fno-objc-arc -dynamiclib -install_name /System/Library/PrivateFrameworks/SimulatorHID.framework/SimulatorHID \
+		-framework Foundation -framework IOKit -lobjc -o SimulatorHID simhid.m" ;;
 metalhostd)
 	# arm64 sim target. Runs under the A64 JIT; talks to native mtlvk.
 	tar cf - -C "$X/host/metalhostd" vkmtl.m vkmtl_proto.h metalhostd.m | build_exe a64mtl "$X/host/metalhostd/arm64$SUF/metalhostd" "$CC \
