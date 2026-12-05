@@ -52,3 +52,5 @@ from (for Mach-O files: the linker recorded in `LC_BUILD_VERSION`, `lld` = Linux
 ## Open
 
 Nothing of the product, the release or the setup is made on a Mac any more. The Mac remains for comparison: `ref-mac.sh`, `webcov --ref-mac`, XCTestDemo's xcodebuild bundles (on purpose, see above), and the optional FoundationModels relay (a runtime service).
+
+One exception, for iOS 26 runtimes only (docs/DEVELOPMENT.md, step 2): their dyld shared cache is copied from a Mac, and the runtime with it. Apple ships the 26.x runtimes without a cache and builds it only in CoreSimulator (`update_dyld_sim_shared_cache`, an arm64 macOS program in the runtime bundle); nothing here makes it. The 27.x runtimes carry their cache. The ways to remove this: `x86sim runtime fetch` for 26.x builds (it lists 27.x only), and Apple's cache builder (`cache_builder` in the dyld sources Apple publishes) built on Linux.
