@@ -579,11 +579,11 @@ impl Boot {
         for j in self.cfg.var("A64_DROP").split_whitespace().map(str::to_string).chain(f.drop.iter().cloned()) {
             jobs::drop(&mut jobs, &j);
         }
-        if self.platform != "ios" {
-            let gone = jobs::keep_shipped(&mut jobs, &self.runtime);
-            if !gone.is_empty() {
-                info!("not in this {} runtime: {}", self.platform, gone.join(" "));
-            }
+        // on iOS too: the lists are written for 27.x and name jobs an iOS 26 runtime doesn't ship (com.apple.campo),
+        // and mksimdevice refuses a job without a plist
+        let gone = jobs::keep_shipped(&mut jobs, &self.runtime);
+        if !gone.is_empty() {
+            info!("not in this {} runtime: {}", self.platform, gone.join(" "));
         }
         // Speed 10: A64_CLONE_FROM=<device dir> starts a new device (no data/ yet) from a copy of that device's data/,
         // like simctl clone (a fresh device's first boot otherwise builds the LaunchServices database for ~80 s)
